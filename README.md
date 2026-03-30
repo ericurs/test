@@ -2,9 +2,9 @@
 
 Internal notes for the playground service we use to rehearse VIP staging patterns (Postgres, Kafka, outbound HTTP, mail, filesystem) and gateway behaviour (OIDC via Keycloak, mTLS, correlation id, a few headers) before Kong is replaced by APIM plus the self-hosted gateway on DGi’s cluster.
 
-**Who reads this:** VIP DevOps (what we built), Azure / cloud crew (what to wire in APIM), anyone running Bruno or curl against the service.
+**Who reads this:** VIP DevOps , Azure / cloud crew (what to wire in APIM), anyone running Bruno or curl against the service.
 
-**If you’re on Azure:** start with §2 (handover + RACI + what “configuring together” means). Routes §3.1, backends §5, Kong parity §7, Keycloak §8, quick checklist §10. Policy lives in APIM; SHGW syncs it. DGi runs the gateway pods, DNS, and network into the app namespace (§5).
+**If you’re on Azure:** start with §2 . Routes §3.1, backends §5, Kong parity §7, Keycloak §8, quick checklist §10. Policy lives in APIM; SHGW syncs it. DGi runs the gateway pods, DNS, and network into the app namespace (§5).
 
 ---
 
@@ -12,15 +12,15 @@ Internal notes for the playground service we use to rehearse VIP staging pattern
 
 We’re retiring Kong for backend APIs and putting APIM in front, with SHGW in `managed-azure-api-gateway-dev` (kustomize: `https://git.svc.vrpintegration.dev/ops/kustomize/azure-api-gateway`).
 
-`vrp-poc-test-service` is a small Spring Boot app with boring REST endpoints so we can walk through JWT checks, optional client certs, and the usual headers without touching a real business API. It’s on dev, feature, and test staging; Bruno and pipelines have been green there.
+`vrp-poc-test-service` is a small Spring Boot app with REST endpoints so we can walk through JWT checks, optional client certs, and the usual headers without touching a real business API. It’s on dev, feature, and test staging; Bruno and pipelines have been green there.
 
 So far the happy paths were exercised through **Kong** hostnames (`*.kong.stg.vrpintegration.dev`, and the `.public.stg…` variants in §7.1). Once the same API is exposed through APIM/SHGW, rerun those calls against the new base URL — otherwise we’ve only proven Kong, not the new stack.
 
 ---
 
-## 2. Azure crew — handover, RACI, “gemeinsame Konfiguration”
+## 2. Azure crew — handover, responsabilities (Marc)
 
-Marc asked what “configuring together” actually means. In practice: VIP can’t click in your APIM tenant. So we do one or two short sessions — we explain the service and the VIP realm / Kong parity; you create the API, backend, policies, and SHGW attachment; we bring a real token or decode claims with you if something’s off; we hit an endpoint together until behaviour matches what we see through Kong today.
+ In practice: VIP can’t click in the APIM tenant. So we do need one or two short sync sessions — we explain the service and the VIP realm / Kong parity; you create the API, backend, policies, and SHGW attachment; we bring a real token or decode claims with you if something’s off; we hit an endpoint together until behaviour matches what we see through Kong today.
 
 ### 2.1 What this service is (Azure snapshot)
 
@@ -51,9 +51,7 @@ R = does it, A = owns outcome, C = consulted, I = informed.
 5. If you want parity: correlation-style header, `Cache-Control: no-store`, rewrite `/core/actuator/health` → `/actuator/health`, mTLS where Kong used `mtls-auth` (§7).
 6. When you have it: public base URL / API name → drop into §13.
 
-### 2.4 What we send you (copy from here into the ticket; keep secrets out of Confluence/Git)
-
-Don’t paste client secrets into the wiki — password manager, encrypted channel, or a quick call.
+### 2.4 What we send you 
 
 | Item | Dev / Feature | Test | Notes |
 |------|---------------|------|--------|
@@ -63,13 +61,13 @@ Don’t paste client secrets into the wiki — password manager, encrypted chann
 | Scope (Kong had this as required) | `poc_test_api_access` | same | Token used in Bruno must include it. |
 | Keycloak admin (clients) | `https://keycloak-apps-dev.public.apps.stg.vrpintegration.dev/auth/admin/master/console/#/VIP/clients` | `https://keycloak-apps-test.public.apps.stg.vrpintegration.dev/auth/admin/master/console/#/VIP/clients` | We maintain clients. |
 | Client row (URL id) | `676c51c6-c670-4696-a6fe-695aeaeddeed` | `f85069ee-1df8-43ba-8d6b-001ca0641b2d` | The “Client ID” field in the UI is what you often need, not only this uuid. |
-| Client secret | Credentials tab in Keycloak | same | Only if you need token endpoint access from APIM. Incoming Bearer validation is usually metadata + iss + aud. |
-| `aud` for validate-jwt | TBD from a real token | same | Grab any access token from the same flow as Bruno, decode payload — or we paste `iss`/`aud` for you. Not the same as `epi_development`. |
+| Client secret | Prolly in Credentials tab in Keycloak | same | Only if you need token endpoint access from APIM. Incoming Bearer validation is usually metadata + iss + aud. |
+| `aud` for validate-jwt | TBD from a real token | same | Grab any access token from the same flow as Bruno, decode payload . Not the same as `epi_development`. |
 | Backend | `http://vrp-poc-test-service.vrp-poc-test-service-dev.svc.cluster.local:8080` | `http://vrp-poc-test-service.vrp-poc-test-service-test.svc.cluster.local:8080` | Feature: swap namespace to `vrp-poc-test-service-feature`. Port 8080, HTTP inside the cluster. |
 
 Reference write-up (same ballpark as what you’re doing): [Keycloak as OIDC in APIM](https://akshaypshinde.medium.com/configure-keycloak-as-an-open-id-connect-provider-under-azure-apim-8dc5320f7f09).
 
-**`aud` without a call:** Either side can decode a token from the VIP client (Bruno, curl to token endpoint). If the first APIM test returns 401, we compare claims to policy — a call just saves a round trip of emails.
+**`aud` without a call:** Either side can decode a token from the VIP client (Bruno, curl to token endpoint). If the first APIM test returns 401, we compare claims to policy — a call / emails.
 
 ### 2.5 EPI policy vs this PoC
 
@@ -77,7 +75,7 @@ Clone your EPI `validate-jwt` block: swap `openid-config` and `issuers` to VIP, 
 
 ### 2.6 Call agenda (30–45 min, if we schedule one)
 
-VIP: what the app does and which paths are OIDC vs mTLS. Azure: which APIM instance / SHGW name. Together: one decoded token or live token fetch → fix aud/iss if needed. Azure: API + backend + policy (screen share optional). VIP: Bruno or curl against the SHGW URL, e.g. `GET /api/v1/test/todo/1`. Write the public URL and API name into §13.
+VIP: what the app does and which paths are OIDC vs mTLS. Azure: which APIM instance / SHGW name. Azure: API + backend + policy (screen share optional). VIP: Bruno or curl against the SHGW URL, e.g. `GET /api/v1/test/todo/1`. Write the public URL and API name into §13.
 
 ### 2.7 Not in this handover
 
@@ -87,7 +85,7 @@ SOAP on this service. SHGW gateway key rotation (Azure issues, DGi patches the s
 
 ## 3. What the application does
 
-JSON REST only (OpenAPI in the contract repo). Programme SOAP goals need another API.
+JSON REST only (OpenAPI in the contract repo). 
 
 Spring Boot on Postgres (depends on overlay), Kafka via Strimzi with TLS user certs, optional jsonplaceholder call, SMTP for mail, PVC for the filesystem test.
 
@@ -212,7 +210,7 @@ Full scenario list and load ideas: `TEST-CATALOGUE-vrp-poc-test-service.md`.
 
 **Pipeline:** green deploy job means image + gitops to Kong URL; not the same as a manual gateway smoke test.
 
-**Bruno:** branch `1712-poctest`, folder `PocTest`, env per stage, Bearer token with `poc_test_api_access` where needed. Base URL: Kong from §7.1 until §13 is filled.
+**Bruno:**  folder `PocTest`, env per stage, Bearer token with `poc_test_api_access` where needed. Base URL: Kong from §7.1 until §13 is filled.
 
 **Argo:** `https://argocd.apps.stg.vrpintegration.dev/applications?search=poc-test`
 
@@ -228,15 +226,13 @@ Backend §5.1, routes §3.1, JWT §7.2 + §2.4, mTLS where Kong had it (CA ref �
 
 ## 11. Caveats
 
-No SOAP here. No credentials in this doc. Cutover: strip Kong ingress/plugins for migrated paths, clients move to APIM URL. Feature uses the same Keycloak *dev* issuer as dev.
-
 ---
 
 ## 12. Maintenance
 
 Maintained by VIP DevOps for cluster facts; Azure fills §13 when naming is stable.
 
-Source was a workspace under `c:\Users\FlaviuStanciulea\Desktop\mock` — fix the path if this file lives in GitLab.
+
 
 ### §13 — SHGW public URLs (fill when ready)
 
